@@ -1,8 +1,9 @@
-# MRSL Motion Primitive Library ROS
+# MRSL Motion Primitive Library ROS 2
 [![wercker status](https://app.wercker.com/status/d282a628f39dac13997c792b2298bde0/s/master "wercker status")](https://app.wercker.com/project/byKey/d282a628f39dac13997c792b2298bde0)
 - - -
-A ROS wrapper for [Motion Primitive Library](https://sikang.github.io/motion_primitive_library/) v1.2. Video of the original paper of "Search-based Motion Planning for Quadrotors using Linear Quadratic Minimum Time Control" has been uploaded at the follwing link: [youtube](https://youtu.be/LMe72buMky8).
-The package is still under maintenance, the API may change occasionally, please use `git log` to track the latest update.
+A ROS 2 wrapper for [Motion Primitive Library](https://sikang.github.io/motion_primitive_library/) v1.2. Video of the original paper of "Search-based Motion Planning for Quadrotors using Linear Quadratic Minimum Time Control" has been uploaded at the follwing link: [youtube](https://youtu.be/LMe72buMky8).
+
+**Note:** This is a ROS 2 port of the original [mpl_ros](https://github.com/sikang/mpl_ros) package. The package is under active maintenance for ROS 2 compatibility, the API may change occasionally, please use `git log` to track the latest update.
 
 Packages:
   - `motion_primitive_library`: back-end for planning trajectory in various environments
@@ -13,10 +14,10 @@ Packages:
   - `mpl_test_node`: example ROS nodes (see following Examples)
 
 ## Installation
-#### Dependancy:
-  - `ROS`(Indigo+)
-  - [`catkin_simple`](https://github.com/catkin/catkin_simple)
+#### Dependencies:
+  - `ROS 2` (Humble+)
   - [`SDL`](`sudo apt install -y libsdl1.2-dev libsdl-image1.2-dev`)
+  - `colcon` (ROS 2 build tool)
 
 ##### Compile
 Before compiling, make sure submodules are on their corresponding commits.
@@ -26,18 +27,16 @@ $ cd /PATH/TO/mpl_ros
 $ git submodule update --init --recursive
 ```
 
-###### 1) Using Catkin:
+Using Colcon (ROS 2 build tool):
 ```bash
-$ mv mpl_ros ~/catkin_ws/src
-$ cd ~/catkin_ws & catkin_make_isolated -DCMAKE_BUILD_TYPE=Release
+$ mv mpl_ros ~/ros2_ws/src
+$ cd ~/ros2_ws
+$ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-###### 2) Using Catkin Tools (recommended):
+To build only the mpl_ros packages:
 ```bash
-$ mv mpl_ros ~/catkin_ws/src
-$ cd ~/catkin_ws
-$ catkin config -DCMAKE_BUILD_TYPE=Release
-$ catkin b
+$ colcon build --packages-select motion_primitive_library planning_ros_msgs planning_ros_utils mpl_external_planner mpl_test_node --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
 ## Example Usage
@@ -52,9 +51,8 @@ Following examples demonstrate some of these planners:
 #### Example 1 (plan in occ/voxel map)
 Simple test using the built-in data in a voxel map can be run using the following commands:
 ```bash
-$ cd ./mpl_test_node/launch/map_planner_node
-$ roslaunch rviz.launch
-$ roslaunch test.launch
+$ ros2 launch mpl_test_node rviz.launch.py
+$ ros2 launch mpl_test_node test.launch.py
 ```
 It also extracts the control commands for the generated trajectory and saves as
 `trajectory_commands.bag`.
@@ -72,9 +70,8 @@ The planner can also take input polygonal map for collision checking. When the
 obstacles are not static, it's able to find the trajectory that avoids future
 collision:
 ```bash
-$ cd ./mpl_test_node/launch/poly_map_planner_node
-$ roslaunch rviz.launch
-$ roslaunch test.launch
+$ ros2 launch mpl_test_node poly_map_planner_rviz.launch.py
+$ ros2 launch mpl_test_node poly_map_planner_test.launch.py
 ```
 Static Obstacles | Moving Obtacles
 :--------------- | :--------------
@@ -106,9 +103,8 @@ Config1: 10 Robots Decentralized | Config2: 16 robots Decentralized
 #### Example 4 (plan in SE(3) with ellispoid model)
 Another example using ellipsoid model can be found in `mpl_test_node/launch/ellipsoid_planner_node`, in which a point cloud is used as obstacles, and the robot is modeled as the ellipsoid. More information can be found in the paper ["Search-based Motion Planning for Aggressive Flight in SE(3)"](http://ieeexplore.ieee.org/document/8264768/).
 ```bash
-$ cd ./mpl_test_node/launch/ellispoid_planner_node
-$ roslaunch rviz.launch
-$ roslaunch test.launch
+$ ros2 launch mpl_test_node ellipsoid_planner_rviz.launch.py
+$ ros2 launch mpl_test_node ellipsoid_planner_test.launch.py
 ```
 <img src="./mpl_test_node/samples/sample3.png" width="328">
 
