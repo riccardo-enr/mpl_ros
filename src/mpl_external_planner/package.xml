@@ -1,18 +1,21 @@
 <?xml version="1.0"?>
-<package format="2">
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
   <name>mpl_external_planner</name>
-  <version>0.0.0</version>
-  <description>The mpl_external_planner package</description>
+  <version>2.0.0</version>
+  <description>External planners (ellipsoid, poly-map) for motion primitive library</description>
 
   <maintainer email="sikang@seas.upenn.edu">sikang</maintainer>
 
   <license>Apache-2.0</license>
 
-  <buildtool_depend>catkin</buildtool_depend>
-  <build_depend>catkin_simple</build_depend>
-  <depend>pcl_ros</depend>
-  <depend>eigen_conversions</depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>eigen</depend>
   <depend>motion_primitive_library</depend>
   <depend>decomp_util</depend>
 
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
 </package>

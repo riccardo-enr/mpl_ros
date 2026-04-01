@@ -7,7 +7,7 @@
 #include <mpl_external_planner/ellipsoid_planner/primitive_ellipsoid_utils.h>
 #include <pcl/kdtree/kdtree_flann.h>
 
-#include <boost/make_shared.hpp>
+#include <memory>
 
 typedef pcl::PointXYZ PCLPoint;
 typedef pcl::PointCloud<PCLPoint> PCLPointCloud;
@@ -34,7 +34,7 @@ class EllipsoidUtil {
     }
 
     PCLPointCloud::Ptr cloud_ptr =
-        boost::make_shared<PCLPointCloud>(toPCL(obs_));
+        std::make_shared<PCLPointCloud>(toPCL(obs_));
     kdtree_.setInputCloud(cloud_ptr);
   }
   /// Set bounding box

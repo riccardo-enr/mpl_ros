@@ -1,14 +1,14 @@
 #include <mpl_planner/planner/map_planner.h>
 #include <mpl_traj_solver/traj_solver.h>
-#include <planning_ros_msgs/VoxelMap.h>
+#include <planning_ros_msgs/msg/voxel_map.hpp>
 #include <planning_ros_utils/data_ros_utils.h>
 #include <planning_ros_utils/primitive_ros_utils.h>
-#include <ros/ros.h>
+#include <rclcpp/rclcpp.hpp>
 
 #include "bag_reader.hpp"
 
 void setMap(std::shared_ptr<MPL::VoxelMapUtil> &map_util,
-            const planning_ros_msgs::VoxelMap &msg) {
+            const planning_ros_msgs::msg::VoxelMap &msg) {
   Vec3f ori(msg.origin.x, msg.origin.y, msg.origin.z);
   Vec3i dim(msg.dim.x, msg.dim.y, msg.dim.z);
   decimal_t res = msg.resolution;
@@ -18,7 +18,7 @@ void setMap(std::shared_ptr<MPL::VoxelMapUtil> &map_util,
 }
 
 void getMap(std::shared_ptr<MPL::VoxelMapUtil> &map_util,
-            planning_ros_msgs::VoxelMap &map) {
+            planning_ros_msgs::msg::VoxelMap &map) {
   Vec3f ori = map_util->getOrigin();
   Vec3i dim = map_util->getDim();
   decimal_t res = map_util->getRes();
@@ -36,32 +36,31 @@ void getMap(std::shared_ptr<MPL::VoxelMapUtil> &map_util,
 }
 
 int main(int argc, char **argv) {
-  ros::init(argc, argv, "test");
-  ros::NodeHandle nh("~");
+  rclcpp::init(argc, argv);
+  auto node = std::make_shared<rclcpp::Node>("map_planner_node");
 
-  ros::Publisher map_pub =
-      nh.advertise<planning_ros_msgs::VoxelMap>("voxel_map", 1, true);
-  ros::Publisher sg_pub =
-      nh.advertise<sensor_msgs::PointCloud>("start_and_goal", 1, true);
-  ros::Publisher cloud_pub =
-      nh.advertise<sensor_msgs::PointCloud>("cloud", 1, true);
-  ros::Publisher prs_pub =
-      nh.advertise<planning_ros_msgs::PrimitiveArray>("primitives", 1, true);
-  ros::Publisher traj_pub =
-      nh.advertise<planning_ros_msgs::Trajectory>("trajectory", 1, true);
-  ros::Publisher refined_traj_pub = nh.advertise<planning_ros_msgs::Trajectory>(
-      "trajectory_refined", 1, true);
+  auto map_pub =
+      node->create_publisher<planning_ros_msgs::msg::VoxelMap>("~/voxel_map", rclcpp::QoS(1).transient_local());
+  auto sg_pub =
+      node->create_publisher<sensor_msgs::msg::PointCloud2>("~/start_and_goal", rclcpp::QoS(1).transient_local());
+  auto cloud_pub =
+      node->create_publisher<sensor_msgs::msg::PointCloud2>("~/cloud", rclcpp::QoS(1).transient_local());
+  auto prs_pub =
+      node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>("~/primitives", rclcpp::QoS(1).transient_local());
+  auto traj_pub =
+      node->create_publisher<planning_ros_msgs::msg::Trajectory>("~/trajectory", rclcpp::QoS(1).transient_local());
+  auto refined_traj_pub =
+      node->create_publisher<planning_ros_msgs::msg::Trajectory>("~/trajectory_refined", rclcpp::QoS(1).transient_local());
 
   // Standard header
-  std_msgs::Header header;
+  std_msgs::msg::Header header;
   header.frame_id = std::string("map");
 
   // Read map from bag file
-  std::string file_name, topic_name;
-  nh.param("file", file_name, std::string("voxel_map"));
-  nh.param("topic", topic_name, std::string("voxel_map"));
-  planning_ros_msgs::VoxelMap map =
-      read_bag<planning_ros_msgs::VoxelMap>(file_name, topic_name, 0).back();
+  std::string file_name = node->declare_parameter("file", std::string("voxel_map"));
+  std::string topic_name = node->declare_parameter("topic", std::string("voxel_map"));
+  planning_ros_msgs::msg::VoxelMap map =
+      read_bag<planning_ros_msgs::msg::VoxelMap>(file_name, topic_name, 0).back();
 
   // Initialize map util
   std::shared_ptr<MPL::VoxelMapUtil> map_util(new MPL::VoxelMapUtil);
@@ -87,38 +86,31 @@ int main(int argc, char **argv) {
   // Publish the dilated map for visualization
   getMap(map_util, map);
   map.header = header;
-  map_pub.publish(map);
+  map_pub->publish(map);
 
   // Initialize planner
-  double dt, v_max, a_max, yaw_max;
-  double u, u_yaw;
-  int num;
-  bool use_3d, use_yaw;
-  nh.param("dt", dt, 1.0);
-  nh.param("v_max", v_max, 2.0);
-  nh.param("a_max", a_max, 1.0);
-  nh.param("yaw_max", yaw_max, -1.0);
-  nh.param("u", u, 1.0);
-  nh.param("u_yaw", u_yaw, 0.3);
-  nh.param("num", num, 1);
-  nh.param("use_3d", use_3d, false);
-  nh.param("use_yaw", use_yaw, false);
+  double dt = node->declare_parameter("dt", 1.0);
+  double v_max = node->declare_parameter("v_max", 2.0);
+  double a_max = node->declare_parameter("a_max", 1.0);
+  double yaw_max = node->declare_parameter("yaw_max", -1.0);
+  double u = node->declare_parameter("u", 1.0);
+  double u_yaw = node->declare_parameter("u_yaw", 0.3);
+  int num = node->declare_parameter("num", 1);
+  bool use_3d = node->declare_parameter("use_3d", false);
+  bool use_yaw = node->declare_parameter("use_yaw", false);
 
   // Set control input
-  vec_E<VecDf> U;  // Control input
+  vec_E<VecDf> U;
   const decimal_t du = u / num;
   if (use_3d && !use_yaw) {
-    // consider primitive in z-axis, without yawing
     for (decimal_t dx = -u; dx <= u; dx += du)
       for (decimal_t dy = -u; dy <= u; dy += du)
         for (decimal_t dz = -u; dz <= u; dz += du)
           U.push_back(Vec3f(dx, dy, dz));
   } else if (!use_3d && !use_yaw) {
-    // consider 2D primitive, without yawing
     for (decimal_t dx = -u; dx <= u; dx += du)
       for (decimal_t dy = -u; dy <= u; dy += du) U.push_back(Vec3f(dx, dy, 0));
   } else if (!use_3d && use_yaw) {
-    // consider 2D primitive, with yawing
     for (decimal_t dx = -u; dx <= u; dx += du)
       for (decimal_t dy = -u; dy <= u; dy += du)
         for (decimal_t dyaw = -u_yaw; dyaw <= u_yaw; dyaw += u_yaw) {
@@ -127,7 +119,6 @@ int main(int argc, char **argv) {
           U.push_back(vec);
         }
   } else if (use_3d && use_yaw) {
-    // consider primitive in z-axis, with yawing
     for (decimal_t dx = -u; dx <= u; dx += du)
       for (decimal_t dy = -u; dy <= u; dy += du)
         for (decimal_t dz = -u; dz <= u; dz += du)
@@ -139,18 +130,15 @@ int main(int argc, char **argv) {
   }
 
   // Set start and goal
-  double start_x, start_y, start_z;
-  nh.param("start_x", start_x, 12.5);
-  nh.param("start_y", start_y, 1.4);
-  nh.param("start_z", start_z, 0.0);
-  double start_vx, start_vy, start_vz;
-  nh.param("start_vx", start_vx, 0.0);
-  nh.param("start_vy", start_vy, 0.0);
-  nh.param("start_vz", start_vz, 0.0);
-  double goal_x, goal_y, goal_z;
-  nh.param("goal_x", goal_x, 6.4);
-  nh.param("goal_y", goal_y, 16.6);
-  nh.param("goal_z", goal_z, 0.0);
+  double start_x = node->declare_parameter("start_x", 12.5);
+  double start_y = node->declare_parameter("start_y", 1.4);
+  double start_z = node->declare_parameter("start_z", 0.0);
+  double start_vx = node->declare_parameter("start_vx", 0.0);
+  double start_vy = node->declare_parameter("start_vy", 0.0);
+  double start_vz = node->declare_parameter("start_vz", 0.0);
+  double goal_x = node->declare_parameter("goal_x", 6.4);
+  double goal_y = node->declare_parameter("goal_y", 16.6);
+  double goal_z = node->declare_parameter("goal_z", 0.0);
 
   Waypoint3D start;
   start.pos = Vec3f(start_x, start_y, start_z);
@@ -162,9 +150,9 @@ int main(int argc, char **argv) {
   start.use_vel = true;
   start.use_acc = false;
   start.use_jrk = false;
-  start.use_yaw = use_yaw;  // if true, yaw is also propogated
+  start.use_yaw = use_yaw;
 
-  Waypoint3D goal(start.control);  // initialized with the same control as start
+  Waypoint3D goal(start.control);
   goal.pos = Vec3f(goal_x, goal_y, goal_z);
   goal.vel = Vec3f(0, 0, 0);
   goal.acc = Vec3f(0, 0, 0);
@@ -173,39 +161,40 @@ int main(int argc, char **argv) {
   std::unique_ptr<MPL::VoxelMapPlanner> planner_ptr;
 
   planner_ptr.reset(new MPL::VoxelMapPlanner(true));
-  planner_ptr->setMapUtil(map_util);  // Set collision checking function
-  planner_ptr->setVmax(v_max);        // Set max velocity
-  planner_ptr->setAmax(a_max);        // Set max acceleration (as control input)
-  planner_ptr->setYawmax(yaw_max);    // Set yaw threshold
-  planner_ptr->setDt(dt);             // Set dt for each primitive
-  planner_ptr->setU(U);               // Set control input
-  planner_ptr->setTol(0.5);           // Tolerance for goal region
-  // planner_ptr->setHeurIgnoreDynamics(true);
+  planner_ptr->setMapUtil(map_util);
+  planner_ptr->setVmax(v_max);
+  planner_ptr->setAmax(a_max);
+  planner_ptr->setYawmax(yaw_max);
+  planner_ptr->setDt(dt);
+  planner_ptr->setU(U);
+  planner_ptr->setTol(0.5);
 
   // Planning thread!
-  ros::Time t0 = ros::Time::now();
+  auto t0 = node->get_clock()->now();
   bool valid = planner_ptr->plan(start, goal);
 
   if (!valid) {
-    ROS_WARN("Failed! Takes %f sec for planning, expand [%zu] nodes",
-             (ros::Time::now() - t0).toSec(),
-             planner_ptr->getCloseSet().size());
+    RCLCPP_WARN(node->get_logger(),
+                "Failed! Takes %f sec for planning, expand [%zu] nodes",
+                (node->get_clock()->now() - t0).seconds(),
+                planner_ptr->getCloseSet().size());
   } else {
-    ROS_INFO("Succeed! Takes %f sec for planning, expand [%zu] nodes",
-             (ros::Time::now() - t0).toSec(),
-             planner_ptr->getCloseSet().size());
+    RCLCPP_INFO(node->get_logger(),
+                "Succeed! Takes %f sec for planning, expand [%zu] nodes",
+                (node->get_clock()->now() - t0).seconds(),
+                planner_ptr->getCloseSet().size());
 
     auto traj = planner_ptr->getTraj();
     // Publish trajectory as primitives
-    planning_ros_msgs::PrimitiveArray prs_msg =
+    planning_ros_msgs::msg::PrimitiveArray prs_msg =
         toPrimitiveArrayROSMsg(traj.getPrimitives());
     prs_msg.header = header;
-    prs_pub.publish(prs_msg);
+    prs_pub->publish(prs_msg);
 
     // Publish trajectory
-    planning_ros_msgs::Trajectory traj_msg = toTrajectoryROSMsg(traj);
+    planning_ros_msgs::msg::Trajectory traj_msg = toTrajectoryROSMsg(traj);
     traj_msg.header = header;
-    traj_pub.publish(traj_msg);
+    traj_pub->publish(traj_msg);
 
     printf(
         "Raw traj -- J(VEL): %f, J(ACC): %f, J(JRK): %f, J(SNP): %f, J(YAW): "
@@ -217,7 +206,6 @@ int main(int argc, char **argv) {
     auto waypoints = traj.getWaypoints();
     for (size_t i = 1; i < waypoints.size() - 1; i++)
       waypoints[i].control = Control::VEL;
-    // Get time allocation
     auto dts = traj.getSegmentTimes();
 
     // Generate higher order polynomials
@@ -227,9 +215,9 @@ int main(int argc, char **argv) {
     traj = traj_solver.solve();
 
     // Publish refined trajectory
-    planning_ros_msgs::Trajectory refined_traj_msg = toTrajectoryROSMsg(traj);
+    planning_ros_msgs::msg::Trajectory refined_traj_msg = toTrajectoryROSMsg(traj);
     refined_traj_msg.header = header;
-    refined_traj_pub.publish(refined_traj_msg);
+    refined_traj_pub->publish(refined_traj_msg);
 
     printf(
         "Refined traj -- J(VEL): %f, J(ACC): %f, J(JRK): %f, J(SNP): %f, "
@@ -239,21 +227,19 @@ int main(int argc, char **argv) {
   }
 
   // Publish expanded nodes
-  sensor_msgs::PointCloud ps = vec_to_cloud(planner_ptr->getCloseSet());
-  // sensor_msgs::PointCloud ps = vec_to_cloud(planner_ptr->getValidRegion());
+  auto ps = vec_to_cloud(planner_ptr->getCloseSet());
   ps.header = header;
-  cloud_pub.publish(ps);
+  cloud_pub->publish(ps);
 
   // Publish location of start and goal
-  sensor_msgs::PointCloud sg_cloud;
+  vec_Vec3f sg_pts;
+  sg_pts.push_back(Vec3f(start_x, start_y, start_z));
+  sg_pts.push_back(Vec3f(goal_x, goal_y, goal_z));
+  auto sg_cloud = vec_to_cloud(sg_pts);
   sg_cloud.header = header;
-  geometry_msgs::Point32 pt1, pt2;
-  pt1.x = start_x, pt1.y = start_y, pt1.z = start_z;
-  pt2.x = goal_x, pt2.y = goal_y, pt2.z = goal_z;
-  sg_cloud.points.push_back(pt1), sg_cloud.points.push_back(pt2);
-  sg_pub.publish(sg_cloud);
+  sg_pub->publish(sg_cloud);
 
-  ros::spin();
+  rclcpp::spin(node);
 
   return 0;
 }

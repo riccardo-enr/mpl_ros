@@ -1,40 +1,42 @@
 #include <mpl_planner/planner/map_planner.h>
-#include <planning_ros_msgs/VoxelMap.h>
+#include <planning_ros_msgs/msg/voxel_map.hpp>
 #include <planning_ros_utils/data_ros_utils.h>
 #include <planning_ros_utils/primitive_ros_utils.h>
 #include <planning_ros_utils/voxel_grid.h>
-#include <ros/ros.h>
-#include <std_msgs/Bool.h>
-#include <std_msgs/Int8.h>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/int8.hpp>
 
 #include "bag_reader.hpp"
 
 using namespace MPL;
 
-VoxelMapPlanner planner_(true);
-VoxelMapPlanner replan_planner_(true);
+static rclcpp::Node::SharedPtr g_node;
 
-std::unique_ptr<VoxelGrid> voxel_mapper_;
+static VoxelMapPlanner planner_(true);
+static VoxelMapPlanner replan_planner_(true);
 
-std::shared_ptr<VoxelMapUtil> map_util;
+static std::unique_ptr<VoxelGrid> voxel_mapper_;
 
-ros::Publisher map_pub;
-ros::Publisher sg_pub;
-ros::Publisher changed_prs_pub;
-std::vector<ros::Publisher> prs_pub;
-std::vector<ros::Publisher> traj_pub;
-std::vector<ros::Publisher> linked_cloud_pub;
-std::vector<ros::Publisher> close_cloud_pub;
-std::vector<ros::Publisher> open_cloud_pub;
-std::vector<ros::Publisher> expanded_cloud_pub;
+static std::shared_ptr<VoxelMapUtil> map_util;
 
-std_msgs::Header header;
+static rclcpp::Publisher<planning_ros_msgs::msg::VoxelMap>::SharedPtr map_pub;
+static rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr sg_pub;
+static rclcpp::Publisher<planning_ros_msgs::msg::PrimitiveArray>::SharedPtr changed_prs_pub;
+static std::vector<rclcpp::Publisher<planning_ros_msgs::msg::PrimitiveArray>::SharedPtr> prs_pub;
+static std::vector<rclcpp::Publisher<planning_ros_msgs::msg::Trajectory>::SharedPtr> traj_pub;
+static std::vector<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr> linked_cloud_pub;
+static std::vector<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr> close_cloud_pub;
+static std::vector<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr> open_cloud_pub;
+static std::vector<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr> expanded_cloud_pub;
 
-Waypoint3D start, goal;
-bool terminated = false;
+static std_msgs::msg::Header header;
+
+static Waypoint3D start, goal;
+static bool terminated = false;
 
 void setMap(std::shared_ptr<VoxelMapUtil> &map_util,
-            const planning_ros_msgs::VoxelMap &msg) {
+            const planning_ros_msgs::msg::VoxelMap &msg) {
   Vec3f ori(msg.origin.x, msg.origin.y, msg.origin.z);
   Vec3i dim(msg.dim.x, msg.dim.y, msg.dim.z);
   decimal_t res = msg.resolution;
@@ -44,7 +46,7 @@ void setMap(std::shared_ptr<VoxelMapUtil> &map_util,
 }
 
 void getMap(std::shared_ptr<VoxelMapUtil> &map_util,
-            planning_ros_msgs::VoxelMap &map) {
+            planning_ros_msgs::msg::VoxelMap &map) {
   Vec3f ori = map_util->getOrigin();
   Vec3i dim = map_util->getDim();
   decimal_t res = map_util->getRes();
@@ -65,69 +67,67 @@ void visualizeGraph(int id, const VoxelMapPlanner &planner) {
   if (id < 0 || id > 1) return;
 
   // Publish location of start and goal
-  sensor_msgs::PointCloud sg_cloud;
+  vec_Vec3f sg_pts;
+  sg_pts.push_back(start.pos);
+  sg_pts.push_back(goal.pos);
+  auto sg_cloud = vec_to_cloud(sg_pts);
   sg_cloud.header = header;
-  geometry_msgs::Point32 pt1, pt2;
-  pt1.x = start.pos(0), pt1.y = start.pos(1), pt1.z = start.pos(2);
-  pt2.x = goal.pos(0), pt2.y = goal.pos(1), pt2.z = goal.pos(2);
-  sg_cloud.points.push_back(pt1);
-  sg_cloud.points.push_back(pt2);
-  sg_pub.publish(sg_cloud);
+  sg_pub->publish(sg_cloud);
 
   // Publish expanded nodes
-  sensor_msgs::PointCloud expanded_ps =
-      vec_to_cloud(planner.getExpandedNodes());
+  auto expanded_ps = vec_to_cloud(planner.getExpandedNodes());
   expanded_ps.header = header;
-  expanded_cloud_pub[id].publish(expanded_ps);
+  expanded_cloud_pub[id]->publish(expanded_ps);
 
   // Publish nodes in closed set
-  sensor_msgs::PointCloud close_ps = vec_to_cloud(planner.getCloseSet());
+  auto close_ps = vec_to_cloud(planner.getCloseSet());
   close_ps.header = header;
-  close_cloud_pub[id].publish(close_ps);
+  close_cloud_pub[id]->publish(close_ps);
 
   // Publish nodes in open set
-  sensor_msgs::PointCloud open_ps = vec_to_cloud(planner.getOpenSet());
+  auto open_ps = vec_to_cloud(planner.getOpenSet());
   open_ps.header = header;
-  open_cloud_pub[id].publish(open_ps);
+  open_cloud_pub[id]->publish(open_ps);
 
-  // Publish nodes in open set
-  sensor_msgs::PointCloud linked_ps = vec_to_cloud(planner.getLinkedNodes());
+  // Publish linked nodes
+  auto linked_ps = vec_to_cloud(planner.getLinkedNodes());
   linked_ps.header = header;
-  linked_cloud_pub[id].publish(linked_ps);
+  linked_cloud_pub[id]->publish(linked_ps);
 
   // Publish primitives
-  // planning_ros_msgs::PrimitiveArray prs_msg =
-  // toPrimitiveArrayROSMsg(planner.getValidPrimitives());
-  planning_ros_msgs::PrimitiveArray prs_msg =
+  planning_ros_msgs::msg::PrimitiveArray prs_msg =
       toPrimitiveArrayROSMsg(planner.getExpandedEdges());
   prs_msg.header = header;
-  prs_pub[id].publish(prs_msg);
+  prs_pub[id]->publish(prs_msg);
 }
 
-void replanCallback(const std_msgs::Bool::ConstPtr &msg) {
+void replanCallback(const std_msgs::msg::Bool::SharedPtr /*msg*/) {
   if (terminated) return;
-  ros::Time t0 = ros::Time::now();
+  auto t0 = g_node->get_clock()->now();
   bool valid = planner_.plan(start, goal);
   if (!valid) {
-    ROS_ERROR("Failed! Takes %f sec for planning, expand [%zu] nodes",
-              (ros::Time::now() - t0).toSec(), planner_.getCloseSet().size());
+    RCLCPP_ERROR(g_node->get_logger(),
+                 "Failed! Takes %f sec for planning, expand [%zu] nodes",
+                 (g_node->get_clock()->now() - t0).seconds(),
+                 planner_.getCloseSet().size());
     terminated = true;
   } else {
-    ROS_WARN(
-        "Succeed! Takes %f sec for normal planning, openset: [%zu], "
-        "closeset (expanded): [%zu](%zu), total: [%zu]",
-        (ros::Time::now() - t0).toSec(), planner_.getOpenSet().size(),
-        planner_.getCloseSet().size(), planner_.getExpandedNodes().size(),
-        planner_.getOpenSet().size() + planner_.getCloseSet().size());
+    RCLCPP_WARN(g_node->get_logger(),
+                "Succeed! Takes %f sec for normal planning, openset: [%zu], "
+                "closeset (expanded): [%zu](%zu), total: [%zu]",
+                (g_node->get_clock()->now() - t0).seconds(),
+                planner_.getOpenSet().size(),
+                planner_.getCloseSet().size(),
+                planner_.getExpandedNodes().size(),
+                planner_.getOpenSet().size() + planner_.getCloseSet().size());
 
-    // Publish trajectory
     auto traj = planner_.getTraj();
-    planning_ros_msgs::Trajectory traj_msg = toTrajectoryROSMsg(traj);
+    planning_ros_msgs::msg::Trajectory traj_msg = toTrajectoryROSMsg(traj);
     traj_msg.header = header;
     for (auto &it : traj_msg.primitives) {
       it.cz[5] += 0.2;
     }
-    traj_pub[0].publish(traj_msg);
+    traj_pub[0]->publish(traj_msg);
 
     printf(
         "================== Traj -- J(VEL): %f, J(ACC): %f, J(JRK): %f, total "
@@ -137,31 +137,32 @@ void replanCallback(const std_msgs::Bool::ConstPtr &msg) {
   }
   visualizeGraph(0, planner_);
 
-  ros::Time t1 = ros::Time::now();
+  auto t1 = g_node->get_clock()->now();
   valid = replan_planner_.plan(start, goal);
   if (!valid) {
-    ROS_ERROR("Failed! Takes %f sec for planning, expand [%zu] nodes",
-              (ros::Time::now() - t1).toSec(),
-              replan_planner_.getCloseSet().size());
+    RCLCPP_ERROR(g_node->get_logger(),
+                 "Failed! Takes %f sec for planning, expand [%zu] nodes",
+                 (g_node->get_clock()->now() - t1).seconds(),
+                 replan_planner_.getCloseSet().size());
     terminated = true;
   } else {
-    ROS_WARN(
-        "Succeed! Takes %f sec for lpastar planning, openset: [%zu], "
-        "closeset (expanded): [%zu](%zu), total: [%zu]",
-        (ros::Time::now() - t1).toSec(), replan_planner_.getOpenSet().size(),
-        replan_planner_.getCloseSet().size(),
-        replan_planner_.getExpandedNodes().size(),
-        replan_planner_.getOpenSet().size() +
-            replan_planner_.getCloseSet().size());
+    RCLCPP_WARN(g_node->get_logger(),
+                "Succeed! Takes %f sec for lpastar planning, openset: [%zu], "
+                "closeset (expanded): [%zu](%zu), total: [%zu]",
+                (g_node->get_clock()->now() - t1).seconds(),
+                replan_planner_.getOpenSet().size(),
+                replan_planner_.getCloseSet().size(),
+                replan_planner_.getExpandedNodes().size(),
+                replan_planner_.getOpenSet().size() +
+                    replan_planner_.getCloseSet().size());
 
-    // Publish trajectory
     auto traj = replan_planner_.getTraj();
-    planning_ros_msgs::Trajectory traj_msg = toTrajectoryROSMsg(traj);
+    planning_ros_msgs::msg::Trajectory traj_msg = toTrajectoryROSMsg(traj);
     traj_msg.header = header;
     for (auto &it : traj_msg.primitives) {
       it.cz[5] += 0.2;
     }
-    traj_pub[1].publish(traj_msg);
+    traj_pub[1]->publish(traj_msg);
 
     printf(
         "================== Traj -- J(VEL): %f, J(ACC): %f, J(JRK): %f, total "
@@ -172,7 +173,7 @@ void replanCallback(const std_msgs::Bool::ConstPtr &msg) {
   visualizeGraph(1, replan_planner_);
 }
 
-void clearCloudCallback(const sensor_msgs::PointCloud::ConstPtr &msg) {
+void clearCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
   vec_Vec3f pts = cloud_to_vec(*msg);
   vec_Vec3i pns = map_util->rayTrace(pts.front(), pts.back());
   vec_Vec3i new_clear;
@@ -183,27 +184,20 @@ void clearCloudCallback(const sensor_msgs::PointCloud::ConstPtr &msg) {
     }
   }
 
-  planning_ros_msgs::VoxelMap map = voxel_mapper_->getMap();
+  planning_ros_msgs::msg::VoxelMap map = voxel_mapper_->getMap();
 
   setMap(map_util, map);
 
-  // Publish the dilated map for visualization
   getMap(map_util, map);
   map.header = header;
-  map_pub.publish(map);
+  map_pub->publish(map);
 
   if (replan_planner_.initialized()) {
     replan_planner_.updateClearedNodes(new_clear);
-    /*
-    planning_ros_msgs::PrimitiveArray prs_msg =
-        toPrimitiveArrayROSMsg(replan_planner_.updateClearedNodes(new_clear));
-    prs_msg.header.frame_id = "map";
-    changed_prs_pub.publish(prs_msg);
-    */
   }
 }
 
-void addCloudCallback(const sensor_msgs::PointCloud::ConstPtr &msg) {
+void addCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
   vec_Vec3f pts = cloud_to_vec(*msg);
   vec_Vec3i pns = map_util->rayTrace(pts.front(), pts.back());
 
@@ -221,26 +215,19 @@ void addCloudCallback(const sensor_msgs::PointCloud::ConstPtr &msg) {
     }
   }
 
-  planning_ros_msgs::VoxelMap map = voxel_mapper_->getMap();
+  planning_ros_msgs::msg::VoxelMap map = voxel_mapper_->getMap();
 
   setMap(map_util, map);
-  // Publish the dilated map for visualization
   getMap(map_util, map);
   map.header = header;
-  map_pub.publish(map);
+  map_pub->publish(map);
 
   if (replan_planner_.initialized()) {
     replan_planner_.updateBlockedNodes(new_obs);
-    /*
-    planning_ros_msgs::PrimitiveArray prs_msg =
-        toPrimitiveArrayROSMsg(replan_planner_.updateBlockedNodes(new_obs));
-    prs_msg.header.frame_id = "map";
-    changed_prs_pub.publish(prs_msg);
-    */
   }
 }
 
-void subtreeCallback(const std_msgs::Int8::ConstPtr &msg) {
+void subtreeCallback(const std_msgs::msg::Int8::SharedPtr msg) {
   if (replan_planner_.initialized())
     replan_planner_.getSubStateSpace(msg->data);
   else
@@ -255,78 +242,71 @@ void subtreeCallback(const std_msgs::Int8::ConstPtr &msg) {
 }
 
 int main(int argc, char **argv) {
-  ros::init(argc, argv, "test");
-  ros::NodeHandle nh("~");
+  rclcpp::init(argc, argv);
+  g_node = std::make_shared<rclcpp::Node>("map_replanner_node");
 
-  ros::Subscriber subtree_sub = nh.subscribe("subtree", 1, subtreeCallback);
-  ros::Subscriber replan_sub = nh.subscribe("replan", 1, replanCallback);
-  ros::Subscriber add_cloud_sub =
-      nh.subscribe("add_cloud", 1, addCloudCallback);
-  ros::Subscriber clear_cloud_sub =
-      nh.subscribe("clear_cloud", 1, clearCloudCallback);
-  map_pub = nh.advertise<planning_ros_msgs::VoxelMap>("voxel_map", 1, true);
-  sg_pub = nh.advertise<sensor_msgs::PointCloud>("start_and_goal", 1, true);
+  auto subtree_sub = g_node->create_subscription<std_msgs::msg::Int8>(
+      "~/subtree", 1, subtreeCallback);
+  auto replan_sub = g_node->create_subscription<std_msgs::msg::Bool>(
+      "~/replan", 1, replanCallback);
+  auto add_cloud_sub = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+      "~/add_cloud", 1, addCloudCallback);
+  auto clear_cloud_sub = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+      "~/clear_cloud", 1, clearCloudCallback);
+  map_pub = g_node->create_publisher<planning_ros_msgs::msg::VoxelMap>(
+      "~/voxel_map", rclcpp::QoS(1).transient_local());
+  sg_pub = g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/start_and_goal", rclcpp::QoS(1).transient_local());
 
-  ros::Publisher prs_pub0 =
-      nh.advertise<planning_ros_msgs::PrimitiveArray>("primitives0", 1, true);
-  ros::Publisher prs_pub1 =
-      nh.advertise<planning_ros_msgs::PrimitiveArray>("primitives1", 1, true);
-  prs_pub.push_back(prs_pub0), prs_pub.push_back(prs_pub1);
+  prs_pub.push_back(g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/primitives0", rclcpp::QoS(1).transient_local()));
+  prs_pub.push_back(g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/primitives1", rclcpp::QoS(1).transient_local()));
 
-  changed_prs_pub = nh.advertise<planning_ros_msgs::PrimitiveArray>(
-      "changed_primitives", 1, true);
+  changed_prs_pub = g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/changed_primitives", rclcpp::QoS(1).transient_local());
 
-  ros::Publisher traj_pub0 =
-      nh.advertise<planning_ros_msgs::Trajectory>("trajectory0", 1, true);
-  ros::Publisher traj_pub1 =
-      nh.advertise<planning_ros_msgs::Trajectory>("trajectory1", 1, true);
-  traj_pub.push_back(traj_pub0), traj_pub.push_back(traj_pub1);
+  traj_pub.push_back(g_node->create_publisher<planning_ros_msgs::msg::Trajectory>(
+      "~/trajectory0", rclcpp::QoS(1).transient_local()));
+  traj_pub.push_back(g_node->create_publisher<planning_ros_msgs::msg::Trajectory>(
+      "~/trajectory1", rclcpp::QoS(1).transient_local()));
 
-  ros::Publisher close_cloud_pub0 =
-      nh.advertise<sensor_msgs::PointCloud>("close_cloud0", 1, true);
-  ros::Publisher close_cloud_pub1 =
-      nh.advertise<sensor_msgs::PointCloud>("close_cloud1", 1, true);
-  close_cloud_pub.push_back(close_cloud_pub0),
-      close_cloud_pub.push_back(close_cloud_pub1);
+  close_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/close_cloud0", rclcpp::QoS(1).transient_local()));
+  close_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/close_cloud1", rclcpp::QoS(1).transient_local()));
 
-  ros::Publisher open_cloud_pub0 =
-      nh.advertise<sensor_msgs::PointCloud>("open_set0", 1, true);
-  ros::Publisher open_cloud_pub1 =
-      nh.advertise<sensor_msgs::PointCloud>("open_set1", 1, true);
-  open_cloud_pub.push_back(open_cloud_pub0),
-      open_cloud_pub.push_back(open_cloud_pub1);
+  open_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/open_set0", rclcpp::QoS(1).transient_local()));
+  open_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/open_set1", rclcpp::QoS(1).transient_local()));
 
-  ros::Publisher linked_cloud_pub0 =
-      nh.advertise<sensor_msgs::PointCloud>("linked_pts0", 1, true);
-  ros::Publisher linked_cloud_pub1 =
-      nh.advertise<sensor_msgs::PointCloud>("linked_pts1", 1, true);
-  linked_cloud_pub.push_back(linked_cloud_pub0),
-      linked_cloud_pub.push_back(linked_cloud_pub1);
+  linked_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/linked_pts0", rclcpp::QoS(1).transient_local()));
+  linked_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/linked_pts1", rclcpp::QoS(1).transient_local()));
 
-  ros::Publisher expanded_cloud_pub0 =
-      nh.advertise<sensor_msgs::PointCloud>("expanded_cloud0", 1, true);
-  ros::Publisher expanded_cloud_pub1 =
-      nh.advertise<sensor_msgs::PointCloud>("expanded_cloud1", 1, true);
-  expanded_cloud_pub.push_back(expanded_cloud_pub0),
-      expanded_cloud_pub.push_back(expanded_cloud_pub1);
+  expanded_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/expanded_cloud0", rclcpp::QoS(1).transient_local()));
+  expanded_cloud_pub.push_back(g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/expanded_cloud1", rclcpp::QoS(1).transient_local()));
 
   header.frame_id = std::string("map");
   // Read map from bag file
-  std::string file_name, map_name, cloud_name;
-  nh.param("file", file_name, std::string("voxel_map"));
-  nh.param("map_name", map_name, std::string("voxel_map"));
-  nh.param("cloud_name", cloud_name, std::string("cloud"));
+  std::string file_name = g_node->declare_parameter("file", std::string("voxel_map"));
+  std::string map_name = g_node->declare_parameter("map_name", std::string("voxel_map"));
+  std::string cloud_name = g_node->declare_parameter("cloud_name", std::string("cloud"));
 
-  sensor_msgs::PointCloud cloud =
-      read_bag<sensor_msgs::PointCloud>(file_name, cloud_name, 0).back();
-  planning_ros_msgs::VoxelMap map =
-      read_bag<planning_ros_msgs::VoxelMap>(file_name, map_name, 0).back();
+  auto cloud =
+      read_bag<sensor_msgs::msg::PointCloud2>(file_name, cloud_name, 0).back();
+  planning_ros_msgs::msg::VoxelMap map =
+      read_bag<planning_ros_msgs::msg::VoxelMap>(file_name, map_name, 0).back();
 
   double res = map.resolution;
   Vec3f origin(map.origin.x, map.origin.y, map.origin.z);
-  Vec3f dim(map.dim.x * res, map.dim.y * res, map.dim.z * res);
+  Vec3f dim_v(map.dim.x * res, map.dim.y * res, map.dim.z * res);
 
-  voxel_mapper_.reset(new VoxelGrid(origin, dim, res));
+  voxel_mapper_.reset(new VoxelGrid(origin, dim_v, res));
   voxel_mapper_->addCloud(cloud_to_vec(cloud));
   map = voxel_mapper_->getMap();
 
@@ -334,38 +314,28 @@ int main(int argc, char **argv) {
   map_util.reset(new VoxelMapUtil);
   setMap(map_util, map);
 
-  // Free unknown space and dilate obstacles
   map_util->freeUnknown();
-  /*
-  map_util->dilate(0.2, 0.1);
-  map_util->dilating();
-  */
 
-  // Publish the dilated map for visualization
   getMap(map_util, map);
   map.header = header;
-  map_pub.publish(map);
+  map_pub->publish(map);
 
-  bool replan;
-  nh.param("replan", replan, false);
+  bool replan = g_node->declare_parameter("replan", false);
+  (void)replan;
 
   // Set start and goal
-  double start_x, start_y, start_z;
-  nh.param("start_x", start_x, 12.5);
-  nh.param("start_y", start_y, 1.4);
-  nh.param("start_z", start_z, 0.0);
-  double start_vx, start_vy, start_vz;
-  nh.param("start_vx", start_vx, 0.0);
-  nh.param("start_vy", start_vy, 0.0);
-  nh.param("start_vz", start_vz, 0.0);
-  double start_ax, start_ay, start_az;
-  nh.param("start_ax", start_ax, 0.0);
-  nh.param("start_ay", start_ay, 0.0);
-  nh.param("start_az", start_az, 0.0);
-  double goal_x, goal_y, goal_z;
-  nh.param("goal_x", goal_x, 6.4);
-  nh.param("goal_y", goal_y, 16.6);
-  nh.param("goal_z", goal_z, 0.0);
+  double start_x = g_node->declare_parameter("start_x", 12.5);
+  double start_y = g_node->declare_parameter("start_y", 1.4);
+  double start_z = g_node->declare_parameter("start_z", 0.0);
+  double start_vx = g_node->declare_parameter("start_vx", 0.0);
+  double start_vy = g_node->declare_parameter("start_vy", 0.0);
+  double start_vz = g_node->declare_parameter("start_vz", 0.0);
+  double start_ax = g_node->declare_parameter("start_ax", 0.0);
+  double start_ay = g_node->declare_parameter("start_ay", 0.0);
+  double start_az = g_node->declare_parameter("start_az", 0.0);
+  double goal_x = g_node->declare_parameter("goal_x", 6.4);
+  double goal_y = g_node->declare_parameter("goal_y", 16.6);
+  double goal_z = g_node->declare_parameter("goal_z", 0.0);
 
   start.pos = Vec3f(start_x, start_y, start_z);
   start.vel = Vec3f(start_vx, start_vy, start_vz);
@@ -384,18 +354,16 @@ int main(int argc, char **argv) {
   goal.control = start.control;
 
   // Initialize planner
-  double dt, v_max, a_max, j_max, u_max;
-  int max_num, ndt, num;
-  bool use_3d;
-  nh.param("dt", dt, 1.0);
-  nh.param("ndt", ndt, -1);
-  nh.param("v_max", v_max, 2.0);
-  nh.param("a_max", a_max, 1.0);
-  nh.param("j_max", j_max, 1.0);
-  nh.param("u_max", u_max, 1.0);
-  nh.param("max_num", max_num, -1);
-  nh.param("num", num, 1);
-  nh.param("use_3d", use_3d, false);
+  double dt = g_node->declare_parameter("dt", 1.0);
+  int ndt = g_node->declare_parameter("ndt", -1);
+  double v_max = g_node->declare_parameter("v_max", 2.0);
+  double a_max = g_node->declare_parameter("a_max", 1.0);
+  double j_max = g_node->declare_parameter("j_max", 1.0);
+  double u_max = g_node->declare_parameter("u_max", 1.0);
+  int max_num = g_node->declare_parameter("max_num", -1);
+  int num = g_node->declare_parameter("num", 1);
+  bool use_3d = g_node->declare_parameter("use_3d", false);
+  (void)ndt;
 
   vec_E<VecDf> U;
   const decimal_t du = u_max / num;
@@ -403,8 +371,7 @@ int main(int argc, char **argv) {
     decimal_t du_z = u_max / num;
     for (decimal_t dx = -u_max; dx <= u_max; dx += du)
       for (decimal_t dy = -u_max; dy <= u_max; dy += du)
-        for (decimal_t dz = -u_max; dz <= u_max;
-             dz += du_z)  // here we reduce the z control
+        for (decimal_t dz = -u_max; dz <= u_max; dz += du_z)
           U.push_back(Vec3f(dx, dy, dz));
   } else {
     for (decimal_t dx = -u_max; dx <= u_max; dx += du)
@@ -412,36 +379,33 @@ int main(int argc, char **argv) {
         U.push_back(Vec3f(dx, dy, 0));
   }
 
-  planner_.setMapUtil(map_util);  // Set collision checking function
-  planner_.setEpsilon(1.0);       // Set greedy param (default equal to 1)
-  planner_.setVmax(v_max);        // Set max velocity
-  planner_.setAmax(a_max);        // Set max acceleration
-  planner_.setJmax(j_max);        // Set jrk (as control input)
-  planner_.setDt(dt);             // Set dt for each primitive
-  planner_.setMaxNum(
-      max_num);      // Set maximum allowed expansion, -1 means no limitation
-  planner_.setU(U);  // 2D discretization with 1
-  planner_.setTol(0.5, 1, 1);  // Tolerance for goal region
-  planner_.setLPAstar(false);  // Use Astar
+  planner_.setMapUtil(map_util);
+  planner_.setEpsilon(1.0);
+  planner_.setVmax(v_max);
+  planner_.setAmax(a_max);
+  planner_.setJmax(j_max);
+  planner_.setDt(dt);
+  planner_.setMaxNum(max_num);
+  planner_.setU(U);
+  planner_.setTol(0.5, 1, 1);
+  planner_.setLPAstar(false);
 
-  replan_planner_.setMapUtil(map_util);  // Set collision checking function
-  replan_planner_.setEpsilon(1.0);  // Set greedy param (default equal to 1)
-  replan_planner_.setVmax(v_max);   // Set max velocity
-  replan_planner_.setAmax(a_max);   // Set max acceleration (as control input)
-  replan_planner_.setJmax(j_max);   // Set jrk (as control input)
-  replan_planner_.setDt(dt);        // Set dt for each primitive
-  replan_planner_.setMaxNum(
-      -1);  // Set maximum allowed expansion, -1 means no limitation
-  replan_planner_.setU(U);            // 2D discretization with 1
-  replan_planner_.setTol(0.5, 1, 1);  // Tolerance for goal region
-  replan_planner_.setLPAstar(true);   // Use LPAstar
-  // replan_planner_.setHeurIgnoreDynamics(false);
+  replan_planner_.setMapUtil(map_util);
+  replan_planner_.setEpsilon(1.0);
+  replan_planner_.setVmax(v_max);
+  replan_planner_.setAmax(a_max);
+  replan_planner_.setJmax(j_max);
+  replan_planner_.setDt(dt);
+  replan_planner_.setMaxNum(-1);
+  replan_planner_.setU(U);
+  replan_planner_.setTol(0.5, 1, 1);
+  replan_planner_.setLPAstar(true);
 
-  // Planning thread!
-  std_msgs::Bool init;
-  replanCallback(boost::make_shared<std_msgs::Bool>(init));
+  // Initial planning
+  auto init = std::make_shared<std_msgs::msg::Bool>();
+  replanCallback(init);
 
-  ros::spin();
+  rclcpp::spin(g_node);
 
   return 0;
 }

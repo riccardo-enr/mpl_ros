@@ -1,10 +1,10 @@
 #include <decomp_ros_utils/data_ros_utils.h>
 #include <planning_ros_utils/data_ros_utils.h>
 #include <planning_ros_utils/primitive_ros_utils.h>
-#include <ros/ros.h>
-#include <rosbag/bag.h>
-#include <std_msgs/Float32.h>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float32.hpp>
 
+#include "bag_writter.hpp"
 #include "obstacle_config.hpp"
 
 /// Simple test environment
@@ -100,83 +100,79 @@ struct Simple2DConfig0 : ObstacleCourse<2> {
   vec_E<PolyhedronCircularObstacle2D> circular_obs;
 };
 
-ros::Publisher predict_pub;
-ros::Publisher poly_pub;
-ros::Publisher paths_pub;
-ros::Publisher sg_pub;
-ros::Publisher blocked_prs_pub;
-ros::Publisher cleared_prs_pub;
-ros::Publisher prs_pub;
-std::vector<ros::Publisher> traj_pubs;
+static rclcpp::Node::SharedPtr g_node;
 
-std::unique_ptr<Simple2DConfig0> obs_ptr;
-std::unique_ptr<MPL::PolyMapPlanner2D> astar_ptr;
-std::unique_ptr<MPL::PolyMapPlanner2D> lpastar_ptr;
+static rclcpp::Publisher<decomp_ros_msgs::msg::PolyhedronArray>::SharedPtr predict_pub;
+static rclcpp::Publisher<decomp_ros_msgs::msg::PolyhedronArray>::SharedPtr poly_pub;
+static rclcpp::Publisher<planning_ros_msgs::msg::PathArray>::SharedPtr paths_pub;
+static rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr sg_pub;
+static rclcpp::Publisher<planning_ros_msgs::msg::PrimitiveArray>::SharedPtr blocked_prs_pub;
+static rclcpp::Publisher<planning_ros_msgs::msg::PrimitiveArray>::SharedPtr cleared_prs_pub;
+static rclcpp::Publisher<planning_ros_msgs::msg::PrimitiveArray>::SharedPtr prs_pub;
+static std::vector<rclcpp::Publisher<planning_ros_msgs::msg::Trajectory>::SharedPtr> traj_pubs;
 
-Waypoint2D start, goal;
+static std::unique_ptr<Simple2DConfig0> obs_ptr;
+static std::unique_ptr<MPL::PolyMapPlanner2D> astar_ptr;
+static std::unique_ptr<MPL::PolyMapPlanner2D> lpastar_ptr;
 
-std::vector<std_msgs::Float32> astar_runtime_msgs, lpastar_runtime_msgs;
-std::vector<std_msgs::Float32> astar_value_msgs, lpastar_value_msgs;
+static Waypoint2D start, goal;
 
-decimal_t dt_;
+static std::vector<std_msgs::msg::Float32> astar_runtime_msgs, lpastar_runtime_msgs;
+static std::vector<std_msgs::msg::Float32> astar_value_msgs, lpastar_value_msgs;
+
+static decimal_t dt_;
 
 bool plan(std::unique_ptr<MPL::PolyMapPlanner2D>& planner_ptr, int id) {
-  // planner_ptr->setStaticObstacles(obs_ptr->static_obs); // Set static
-  // obstacles
-  planner_ptr->setLinearObstacles(obs_ptr->linear_obs);  // Set linear obstacles
-  // planner_ptr->setLinearObstacles(obs_ptr->LinearObs(0)); // Set linear
-  // obstacles planner_ptr->setNonlinearObstacles(obs_ptr->nonlinear_obs); // Set
-  // nonlinear obstacles
+  planner_ptr->setLinearObstacles(obs_ptr->linear_obs);
 
-  // planner_ptr->setEpsilon(0);
   planner_ptr->setStartTime(start.t);
   if (id == 0)
-    ROS_WARN("AStar:");
+    RCLCPP_WARN(g_node->get_logger(), "AStar:");
   else {
-    ROS_WARN("LPAStar:");
+    RCLCPP_WARN(g_node->get_logger(), "LPAStar:");
     planner_ptr->updateNodes();
-    // Publish affected primitives
     auto blocked_prs_msg =
         toPrimitiveArrayROSMsg(planner_ptr->getBlockedPrimitives());
     blocked_prs_msg.header.frame_id = "map";
-    blocked_prs_pub.publish(blocked_prs_msg);
+    blocked_prs_pub->publish(blocked_prs_msg);
 
     auto cleared_prs_msg =
         toPrimitiveArrayROSMsg(planner_ptr->getClearedPrimitives());
     cleared_prs_msg.header.frame_id = "map";
-    cleared_prs_pub.publish(cleared_prs_msg);
+    cleared_prs_pub->publish(cleared_prs_msg);
   }
 
-  ros::Time t0 = ros::Time::now();
+  auto t0 = g_node->get_clock()->now();
   if (!planner_ptr->plan(start, goal)) return false;
-  double plan_dt = (ros::Time::now() - t0).toSec();
-  ROS_INFO(
-      "Succeed! Takes %f sec, openset: [%zu], "
-      "closeset (expanded): [%zu](%zu), total: [%zu]",
-      plan_dt, planner_ptr->getOpenSet().size(),
-      planner_ptr->getCloseSet().size(), planner_ptr->getExpandedNodes().size(),
-      planner_ptr->getOpenSet().size() + planner_ptr->getCloseSet().size());
+  double plan_dt = (g_node->get_clock()->now() - t0).seconds();
+  RCLCPP_INFO(g_node->get_logger(),
+              "Succeed! Takes %f sec, openset: [%zu], "
+              "closeset (expanded): [%zu](%zu), total: [%zu]",
+              plan_dt, planner_ptr->getOpenSet().size(),
+              planner_ptr->getCloseSet().size(),
+              planner_ptr->getExpandedNodes().size(),
+              planner_ptr->getOpenSet().size() +
+                  planner_ptr->getCloseSet().size());
 
-  // Publish trajectory
   auto traj = planner_ptr->getTraj();
-  planning_ros_msgs::Trajectory traj_msg = toTrajectoryROSMsg(traj);
+  planning_ros_msgs::msg::Trajectory traj_msg = toTrajectoryROSMsg(traj);
   traj_msg.header.frame_id = "map";
-  traj_pubs[id].publish(traj_msg);
+  traj_pubs[id]->publish(traj_msg);
 
   if (id == 0) {
-    std_msgs::Float32 runtime;
+    std_msgs::msg::Float32 runtime;
     runtime.data = plan_dt;
     astar_runtime_msgs.push_back(runtime);
 
-    std_msgs::Float32 traj_cost;
+    std_msgs::msg::Float32 traj_cost;
     traj_cost.data = planner_ptr->getTrajCost();
     astar_value_msgs.push_back(traj_cost);
   } else {
-    std_msgs::Float32 runtime;
+    std_msgs::msg::Float32 runtime;
     runtime.data = plan_dt;
     lpastar_runtime_msgs.push_back(runtime);
 
-    std_msgs::Float32 traj_cost;
+    std_msgs::msg::Float32 traj_cost;
     traj_cost.data = planner_ptr->getTrajCost();
     lpastar_value_msgs.push_back(traj_cost);
   }
@@ -185,13 +181,12 @@ bool plan(std::unique_ptr<MPL::PolyMapPlanner2D>& planner_ptr, int id) {
   return true;
 }
 
-void replanCallback(const std_msgs::Float32::ConstPtr& msg) {
+void replanCallback(const std_msgs::msg::Float32::SharedPtr msg) {
   static bool terminated = false;
   static decimal_t start_time = 0;
   static decimal_t plan_time = 0;
   static Trajectory2D prev_traj;
   plan_time += msg->data;
-  // printf("start_time: %f, plan_time: %f\n\n", start_time, plan_time);
   Waypoint2D curr = prev_traj.evaluate(plan_time - (start_time - dt_));
   obs_ptr->update(plan_time);
 
@@ -199,9 +194,10 @@ void replanCallback(const std_msgs::Float32::ConstPtr& msg) {
     if (!plan(astar_ptr, 0)) terminated = true;
     if (!plan(lpastar_ptr, 1)) terminated = true;
 
-    ROS_WARN("Cost astar: [%f], lpastar: [%f], diff: [%f]",
-             astar_ptr->getTrajCost(), lpastar_ptr->getTrajCost(),
-             astar_ptr->getTrajCost() - lpastar_ptr->getTrajCost());
+    RCLCPP_WARN(g_node->get_logger(),
+                "Cost astar: [%f], lpastar: [%f], diff: [%f]",
+                astar_ptr->getTrajCost(), lpastar_ptr->getTrajCost(),
+                astar_ptr->getTrajCost() - lpastar_ptr->getTrajCost());
     prev_traj = lpastar_ptr->getTraj();
 
     auto linear_obs = lpastar_ptr->getLinearObstacles();
@@ -212,100 +208,92 @@ void replanCallback(const std_msgs::Float32::ConstPtr& msg) {
       }
     }
 
-    // decomp_ros_msgs::PolyhedronArray predict_msg =
-    // DecompROS::polyhedron_array_to_ros(lpastar_ptr->getPolyhedrons(0));
-    decomp_ros_msgs::PolyhedronArray predict_msg =
+    decomp_ros_msgs::msg::PolyhedronArray predict_msg =
         DecompROS::polyhedron_array_to_ros(polys);
     predict_msg.header.frame_id = "map";
-    predict_pub.publish(predict_msg);
+    predict_pub->publish(predict_msg);
 
     auto ws = prev_traj.getWaypoints();
     if (ws.size() <= 2)
       terminated = true;
     else {
       start = ws[1];
-      // start = ws[0];
       start.enable_t = true;
       start_time += dt_;
       start.t = start_time;
       if (lpastar_ptr->initialized()) lpastar_ptr->getSubStateSpace(1);
-      // Publish primitives
-      planning_ros_msgs::PrimitiveArray prs_msg =
+      planning_ros_msgs::msg::PrimitiveArray prs_msg =
           toPrimitiveArrayROSMsg(lpastar_ptr->getAllPrimitives());
       prs_msg.header.frame_id = "map";
-      prs_pub.publish(prs_msg);
+      prs_pub->publish(prs_msg);
     }
   }
 
   // Publish location of start and goal
-  sensor_msgs::PointCloud sg_cloud;
+  vec_Vec2f sg_pts;
+  sg_pts.push_back(start.pos);
+  sg_pts.push_back(goal.pos);
+  sg_pts.push_back(curr.pos);
+  auto sg_cloud = vec_to_cloud(sg_pts);
   sg_cloud.header.frame_id = "map";
-  geometry_msgs::Point32 pt1, pt2, pt3;
-  pt1.x = start.pos(0), pt1.y = start.pos(1), pt1.z = 0;
-  pt2.x = goal.pos(0), pt2.y = goal.pos(1), pt2.z = 0;
-  pt3.x = curr.pos(0), pt3.y = curr.pos(1), pt3.z = 1.0;
-  sg_cloud.points.push_back(pt1);
-  sg_cloud.points.push_back(pt2);
-  sg_cloud.points.push_back(pt3);
-  sg_pub.publish(sg_cloud);
+  sg_pub->publish(sg_cloud);
 
-  decomp_ros_msgs::PolyhedronArray poly_msg =
+  decomp_ros_msgs::msg::PolyhedronArray poly_msg =
       DecompROS::polyhedron_array_to_ros(obs_ptr->getPolyhedrons(0));
   poly_msg.header.frame_id = "map";
-  poly_pub.publish(poly_msg);
+  poly_pub->publish(poly_msg);
 
   auto paths_msg = path_array_to_ros(obs_ptr->obs_trajs_);
   paths_msg.header.frame_id = "map";
-  paths_pub.publish(paths_msg);
+  paths_pub->publish(paths_msg);
 }
 
 int main(int argc, char** argv) {
-  ros::init(argc, argv, "test");
-  ros::NodeHandle nh("~");
+  rclcpp::init(argc, argv);
+  g_node = std::make_shared<rclcpp::Node>("poly_map_replanner_node");
 
-  ros::Subscriber replan_sub = nh.subscribe("replan", 1, replanCallback);
-  ros::Publisher bound_pub =
-      nh.advertise<decomp_ros_msgs::PolyhedronArray>("bound", 1, true);
+  auto replan_sub = g_node->create_subscription<std_msgs::msg::Float32>(
+      "~/replan", 1, replanCallback);
+  auto bound_pub = g_node->create_publisher<decomp_ros_msgs::msg::PolyhedronArray>(
+      "~/bound", rclcpp::QoS(1).transient_local());
 
-  predict_pub =
-      nh.advertise<decomp_ros_msgs::PolyhedronArray>("predicts", 1, true);
-  poly_pub =
-      nh.advertise<decomp_ros_msgs::PolyhedronArray>("polyhedrons", 1, true);
+  predict_pub = g_node->create_publisher<decomp_ros_msgs::msg::PolyhedronArray>(
+      "~/predicts", rclcpp::QoS(1).transient_local());
+  poly_pub = g_node->create_publisher<decomp_ros_msgs::msg::PolyhedronArray>(
+      "~/polyhedrons", rclcpp::QoS(1).transient_local());
 
-  sg_pub = nh.advertise<sensor_msgs::PointCloud>("start_and_goal", 1, true);
+  sg_pub = g_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "~/start_and_goal", rclcpp::QoS(1).transient_local());
 
-  ros::Publisher traj0_pub =
-      nh.advertise<planning_ros_msgs::Trajectory>("astar", 1, true);
-  ros::Publisher traj1_pub =
-      nh.advertise<planning_ros_msgs::Trajectory>("lpastar", 1, true);
-  traj_pubs.push_back(traj0_pub);
-  traj_pubs.push_back(traj1_pub);
+  traj_pubs.push_back(g_node->create_publisher<planning_ros_msgs::msg::Trajectory>(
+      "~/astar", rclcpp::QoS(1).transient_local()));
+  traj_pubs.push_back(g_node->create_publisher<planning_ros_msgs::msg::Trajectory>(
+      "~/lpastar", rclcpp::QoS(1).transient_local()));
 
-  paths_pub = nh.advertise<planning_ros_msgs::PathArray>("paths", 1, true);
+  paths_pub = g_node->create_publisher<planning_ros_msgs::msg::PathArray>(
+      "~/paths", rclcpp::QoS(1).transient_local());
 
-  prs_pub = nh.advertise<planning_ros_msgs::PrimitiveArray>("graph", 1, true);
-  blocked_prs_pub = nh.advertise<planning_ros_msgs::PrimitiveArray>(
-      "blocked_primitives", 1, true);
-  cleared_prs_pub = nh.advertise<planning_ros_msgs::PrimitiveArray>(
-      "cleared_primitives", 1, true);
+  prs_pub = g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/graph", rclcpp::QoS(1).transient_local());
+  blocked_prs_pub = g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/blocked_primitives", rclcpp::QoS(1).transient_local());
+  cleared_prs_pub = g_node->create_publisher<planning_ros_msgs::msg::PrimitiveArray>(
+      "~/cleared_primitives", rclcpp::QoS(1).transient_local());
 
   obs_ptr.reset(new Simple2DConfig0());
 
   Vec2f origin, dim;
-  nh.param("origin_x", origin(0), 0.0);
-  nh.param("origin_y", origin(1), 0.0);
-  nh.param("range_x", dim(0), 40.0);
-  nh.param("range_y", dim(1), 40.0);
+  origin(0) = g_node->declare_parameter("origin_x", 0.0);
+  origin(1) = g_node->declare_parameter("origin_y", 0.0);
+  dim(0) = g_node->declare_parameter("range_x", 40.0);
+  dim(1) = g_node->declare_parameter("range_y", 40.0);
 
   // Initialize planner
-  double v_max, a_max;
-  double u;
-  int num;
-  nh.param("dt", dt_, 1.0);
-  nh.param("v_max", v_max, -1.0);
-  nh.param("a_max", a_max, -1.0);
-  nh.param("u", u, 1.0);
-  nh.param("num", num, 1);
+  double v_max = g_node->declare_parameter("v_max", -1.0);
+  double a_max = g_node->declare_parameter("a_max", -1.0);
+  double u = g_node->declare_parameter("u", 1.0);
+  int num = g_node->declare_parameter("num", 1);
+  dt_ = g_node->declare_parameter("dt", 1.0);
 
   // Set input control
   vec_E<VecDf> U;
@@ -314,45 +302,37 @@ int main(int argc, char** argv) {
     for (decimal_t dy = -u; dy <= u; dy += du) U.push_back(Vec2f(dx, dy));
 
   astar_ptr.reset(new MPL::PolyMapPlanner2D(false));
-  astar_ptr->setMap(origin, dim);  // Set collision checking function
-  astar_ptr->setStaticObstacles(obs_ptr->static_obs);  // Set static obstacles
-  astar_ptr->setLinearObstacles(obs_ptr->linear_obs);  // Set linear obstacles
-  // astar_ptr->setNonlinearObstacles(obs_ptr->nonlinear_obs); // Set nonlinear
-  // obstacles
-  astar_ptr->setVmax(v_max);     // Set max velocity
-  astar_ptr->setAmax(a_max);     // Set max acceleration
-  astar_ptr->setDt(dt_);         // Set dt for each primitive
-  astar_ptr->setU(U);            // Set discretization with 1 and efforts
-  astar_ptr->setTol(0.5, 0.1);   // Tolerance for goal region
-  astar_ptr->setLPAstar(false);  // Use LPAstar
+  astar_ptr->setMap(origin, dim);
+  astar_ptr->setStaticObstacles(obs_ptr->static_obs);
+  astar_ptr->setLinearObstacles(obs_ptr->linear_obs);
+  astar_ptr->setVmax(v_max);
+  astar_ptr->setAmax(a_max);
+  astar_ptr->setDt(dt_);
+  astar_ptr->setU(U);
+  astar_ptr->setTol(0.5, 0.1);
+  astar_ptr->setLPAstar(false);
 
   lpastar_ptr.reset(new MPL::PolyMapPlanner2D(false));
-  lpastar_ptr->setMap(origin, dim);  // Set collision checking function
-  lpastar_ptr->setStaticObstacles(obs_ptr->static_obs);  // Set static obstacles
-  lpastar_ptr->setLinearObstacles(obs_ptr->linear_obs);  // Set linear obstacles
-  // lpastar_ptr->setNonlinearObstacles(obs_ptr->nonlinear_obs); // Set
-  // nonlinear obstacles
-  lpastar_ptr->setVmax(v_max);    // Set max velocity
-  lpastar_ptr->setAmax(a_max);    // Set max acceleration
-  lpastar_ptr->setDt(dt_);        // Set dt for each primitive
-  lpastar_ptr->setU(U);           // Set discretization with 1 and efforts
-  lpastar_ptr->setTol(0.5, 0.1);  // Tolerance for goal region
-  lpastar_ptr->setLPAstar(true);  // Use LPAstar
+  lpastar_ptr->setMap(origin, dim);
+  lpastar_ptr->setStaticObstacles(obs_ptr->static_obs);
+  lpastar_ptr->setLinearObstacles(obs_ptr->linear_obs);
+  lpastar_ptr->setVmax(v_max);
+  lpastar_ptr->setAmax(a_max);
+  lpastar_ptr->setDt(dt_);
+  lpastar_ptr->setU(U);
+  lpastar_ptr->setTol(0.5, 0.1);
+  lpastar_ptr->setLPAstar(true);
 
   // Set start and goal
-  double start_x, start_y;
-  nh.param("start_x", start_x, 0.5);
-  nh.param("start_y", start_y, 0.0);
-  double start_vx, start_vy;
-  nh.param("start_vx", start_vx, 0.0);
-  nh.param("start_vy", start_vy, 0.0);
-  double goal_x, goal_y;
-  nh.param("goal_x", goal_x, 10.0);
-  nh.param("goal_y", goal_y, 0.0);
+  double start_x = g_node->declare_parameter("start_x", 0.5);
+  double start_y = g_node->declare_parameter("start_y", 0.0);
+  double start_vx = g_node->declare_parameter("start_vx", 0.0);
+  double start_vy = g_node->declare_parameter("start_vy", 0.0);
+  double goal_x = g_node->declare_parameter("goal_x", 10.0);
+  double goal_y = g_node->declare_parameter("goal_y", 0.0);
 
-  bool use_acc, use_jrk;
-  nh.param("use_acc", use_acc, false);
-  nh.param("use_jrk", use_jrk, false);
+  bool use_acc = g_node->declare_parameter("use_acc", false);
+  bool use_jrk = g_node->declare_parameter("use_jrk", false);
 
   start.pos = Vec2f(start_x, start_y);
   start.vel = Vec2f(start_vx, start_vy);
@@ -375,66 +355,50 @@ int main(int argc, char** argv) {
   // Publish bounding box
   vec_E<Polyhedron2D> bbox;
   bbox.push_back(astar_ptr->getBoundingBox());
-  decomp_ros_msgs::PolyhedronArray bbox_msg =
+  decomp_ros_msgs::msg::PolyhedronArray bbox_msg =
       DecompROS::polyhedron_array_to_ros(bbox);
   bbox_msg.header.frame_id = "map";
-  bound_pub.publish(bbox_msg);
+  bound_pub->publish(bbox_msg);
 
-  std_msgs::Float32 init;
-  init.data = 0.0;
-  replanCallback(boost::make_shared<std_msgs::Float32>(init));
+  auto init = std::make_shared<std_msgs::msg::Float32>();
+  init->data = 0.0;
+  replanCallback(init);
 
-  bool show_animation = true;
-  nh.param("show_animation", show_animation, true);
+  bool show_animation = g_node->declare_parameter("show_animation", true);
   if (!show_animation) {
-    // Manual thread!
-    std_msgs::Float32 init;
-    init.data = 1.0;
-    replanCallback(boost::make_shared<std_msgs::Float32>(init));
+    auto step = std::make_shared<std_msgs::msg::Float32>();
+    step->data = 1.0;
+    replanCallback(step);
 
-    ros::spin();
+    rclcpp::spin(g_node);
   } else {
-    // Show animation
     double hz = 10;
-    ros::Rate loop_rate(hz);
+    rclcpp::Rate loop_rate(hz);
 
     double t = 0;
-    while (ros::ok()) {
-      // if(t < obs_ptr->nonlinear_obs.front().traj().getTotalTime()) {
+    while (rclcpp::ok()) {
       if (t < 20) {
-        std_msgs::Float32 plan;
-        plan.data = 0.02;
-        replanCallback(boost::make_shared<std_msgs::Float32>(plan));
-        t += plan.data;
+        auto plan_msg = std::make_shared<std_msgs::msg::Float32>();
+        plan_msg->data = 0.02;
+        replanCallback(plan_msg);
+        t += plan_msg->data;
       } else
         break;
 
-      ros::spinOnce();
-
+      rclcpp::spin_some(g_node);
       loop_rate.sleep();
     }
 
-    std::string file_name;
-    nh.param("file", file_name, std::string("sim.bag"));
-
-    rosbag::Bag bag;
-    bag.open(file_name, rosbag::bagmode::Write);
-
-    auto t0 = ros::Time::now();
-    for (size_t i = 0; i < astar_runtime_msgs.size(); i++)
-      bag.write("astar_run_time", t0 + ros::Duration(i * 1.0),
-                astar_runtime_msgs[i]);
-    for (size_t i = 0; i < lpastar_runtime_msgs.size(); i++)
-      bag.write("lpastar_run_time", t0 + ros::Duration(i * 1.0),
-                lpastar_runtime_msgs[i]);
-    for (size_t i = 0; i < astar_value_msgs.size(); i++)
-      bag.write("astar_traj_cost", t0 + ros::Duration(i * 1.0),
-                astar_value_msgs[i]);
-    for (size_t i = 0; i < lpastar_value_msgs.size(); i++)
-      bag.write("lpastar_traj_cost", t0 + ros::Duration(i * 1.0),
-                lpastar_value_msgs[i]);
-
-    bag.close();
+    // Write results to bag
+    std::string file_name = g_node->declare_parameter("file", std::string("sim"));
+    write_bag(file_name, "astar_run_time",
+              "std_msgs/msg/Float32", astar_runtime_msgs);
+    write_bag(file_name + "_lpastar_runtime", "lpastar_run_time",
+              "std_msgs/msg/Float32", lpastar_runtime_msgs);
+    write_bag(file_name + "_astar_cost", "astar_traj_cost",
+              "std_msgs/msg/Float32", astar_value_msgs);
+    write_bag(file_name + "_lpastar_cost", "lpastar_traj_cost",
+              "std_msgs/msg/Float32", lpastar_value_msgs);
   }
 
   return 0;
