@@ -68,8 +68,8 @@ vec_Vec3f VoxelGrid::getLocalCloud(const Vec3f &pos, const Vec3f &ori,
   return pts;
 }
 
-planning_ros_msgs::VoxelMap VoxelGrid::getMap() {
-  planning_ros_msgs::VoxelMap voxel_map;
+planning_ros_msgs::msg::VoxelMap VoxelGrid::getMap() {
+  planning_ros_msgs::msg::VoxelMap voxel_map;
   voxel_map.origin.x = origin_d_(0);
   voxel_map.origin.y = origin_d_(1);
   voxel_map.origin.z = origin_d_(2);
@@ -97,8 +97,8 @@ planning_ros_msgs::VoxelMap VoxelGrid::getMap() {
   return voxel_map;
 }
 
-planning_ros_msgs::VoxelMap VoxelGrid::getInflatedMap() {
-  planning_ros_msgs::VoxelMap voxel_map;
+planning_ros_msgs::msg::VoxelMap VoxelGrid::getInflatedMap() {
+  planning_ros_msgs::msg::VoxelMap voxel_map;
   voxel_map.origin.x = origin_d_(0);
   voxel_map.origin.y = origin_d_(1);
   voxel_map.origin.z = origin_d_(2);

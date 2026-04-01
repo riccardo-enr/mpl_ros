@@ -1,73 +1,59 @@
-cmake_minimum_required(VERSION 2.8.3)
+cmake_minimum_required(VERSION 3.8)
 project(planning_ros_utils)
 
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -Wall -Wno-deprecated-declarations")
-find_package(catkin REQUIRED COMPONENTS rviz roscpp)
-find_package(catkin_simple REQUIRED)
-find_package(cmake_modules)
-find_package(Eigen3 REQUIRED)
-find_package(VTK REQUIRED)
-find_package(motion_primitive_library REQUIRED)
-find_package(SDL REQUIRED)
-find_package(SDL_image REQUIRED)
-include_directories(${EIGEN3_INCLUDE_DIRS} ${MOTION_PRIMITIVE_LIBRARY_INCLUDE_DIRS})
-
-add_definitions(-DQT_NO_KEYWORDS)
-
-## This setting causes Qt's "MOC" generation to happen automatically.
-## this does not moc things in include!!!!!!! only in src
-set(CMAKE_AUTOMOC ON)
-
-## We'll use the version that rviz used so they are compatible.
-if(rviz_QT_VERSION VERSION_LESS "5")
-  message(STATUS "Using Qt4 based on the rviz_QT_VERSION: ${rviz_QT_VERSION}")
-  find_package(Qt4 ${rviz_QT_VERSION} EXACT REQUIRED QtCore QtGui)
-  include(${QT_USE_FILE})
-else()
-  message(STATUS "Using Qt5 based on the rviz_QT_VERSION: ${rviz_QT_VERSION}")
-  find_package(Qt5 ${rviz_QT_VERSION} EXACT REQUIRED Core Widgets)
-  set(QT_LIBRARIES Qt5::Widgets)
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wno-deprecated-declarations)
 endif()
 
-catkin_simple()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT VTK_FOUND)
-  set(DEFAULT FALSE)
-  set(REASON "VTK was not found.")
-  message("VTK was not found")
-else(NOT VTK_FOUND)
-  include(${VTK_USE_FILE})
-  cs_add_executable(mesh_sampling src/mapping_utils/mesh_sampling.cpp)
-endif(NOT VTK_FOUND)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(motion_primitive_library REQUIRED)
+find_package(planning_ros_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(tf2_eigen REQUIRED)
 
-cs_add_library(mpl_voxel_grid src/mapping_utils/voxel_grid.cpp)
-cs_add_executable(cloud_to_map src/mapping_utils/cloud_to_map.cpp)
-target_link_libraries(cloud_to_map mpl_voxel_grid)
+# Voxel grid library
+add_library(mpl_voxel_grid src/mapping_utils/voxel_grid.cpp)
+target_include_directories(mpl_voxel_grid PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+  ${EIGEN3_INCLUDE_DIRS})
+ament_target_dependencies(mpl_voxel_grid
+  motion_primitive_library
+  planning_ros_msgs)
 
-cs_add_executable(image_to_map src/mapping_utils/image_to_map.cpp)
-target_link_libraries(image_to_map
-  ${SDL_LIBRARY}
-  ${SDL_IMAGE_LIBRARIES})
+# Nodes deferred to later phases (3–5)
+# TODO(Phase 3): cloud_to_map, image_to_map
+# TODO(Phase 4): trajectory_extractor_node
+# TODO(Phase 6): planning_rviz_plugins
 
-cs_add_executable(trajectory_extractor_node src/planning_utils/trajectory_extractor_node.cpp)
-target_link_libraries(trajectory_extractor_node ${MOTION_PRIMITIVE_LIBRARY_LIBRARIES})
+install(TARGETS mpl_voxel_grid
+  EXPORT ${PROJECT_NAME}Targets
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
 
-set(SOURCE_FILES
-  src/planning_rviz_plugins/bound_visual.cpp
-  src/planning_rviz_plugins/mesh_visual.cpp
-  src/planning_rviz_plugins/primitive_visual.cpp
-  src/planning_rviz_plugins/trajectory_visual.cpp
-  src/planning_rviz_plugins/path_visual.cpp
-  src/planning_rviz_plugins/map_display.cpp
-  src/planning_rviz_plugins/path_display.cpp
-  src/planning_rviz_plugins/path_array_display.cpp
-  src/planning_rviz_plugins/primitive_array_display.cpp
-  src/planning_rviz_plugins/trajectory_display.cpp
-  ${MOC_FILES})
+install(DIRECTORY include/
+  DESTINATION include)
 
-cs_add_library(planning_rviz_plugins ${SOURCE_FILES})
-target_link_libraries(planning_rviz_plugins ${QT_LIBRARIES} ${catkin_LIBRARIES} ${rviz_DEFAULT_PLUGIN_LIBRARIES} ${MOTION_PRIMITIVE_LIBRARY_LIBRARIES})
+install(EXPORT ${PROJECT_NAME}Targets
+  FILE ${PROJECT_NAME}Targets.cmake
+  DESTINATION share/${PROJECT_NAME}/cmake)
 
-cs_install()
+ament_export_include_directories(include)
+ament_export_libraries(mpl_voxel_grid)
+ament_export_targets(${PROJECT_NAME}Targets)
+ament_export_dependencies(
+  motion_primitive_library
+  planning_ros_msgs
+  geometry_msgs
+  sensor_msgs
+  nav_msgs
+  tf2_eigen)
 
-cs_export()
+ament_package()

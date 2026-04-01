@@ -2,7 +2,7 @@
 #define VOXEL_GRID_H
 
 #include <mpl_basis/data_type.h>
-#include <planning_ros_msgs/VoxelMap.h>
+#include <planning_ros_msgs/msg/voxel_map.hpp>
 
 #include <boost/multi_array.hpp>
 
@@ -13,8 +13,8 @@ class VoxelGrid {
 
   vec_Vec3f getCloud();
   vec_Vec3f getLocalCloud(const Vec3f &pos, const Vec3f &ori, const Vec3f &dim);
-  planning_ros_msgs::VoxelMap getMap();
-  planning_ros_msgs::VoxelMap getInflatedMap();
+  planning_ros_msgs::msg::VoxelMap getMap();
+  planning_ros_msgs::msg::VoxelMap getInflatedMap();
 
   bool allocate(const Vec3f &new_dim_d, const Vec3f &new_ori_d);
 
